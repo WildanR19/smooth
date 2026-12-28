@@ -303,6 +303,30 @@ impl<'a, 'p> Ui<'a, 'p> {
             s.role = Role::Radio(*on);
         }
     }
+    /// Segments whose widths follow their labels, sharing any room left over.
+    pub fn segments_fit(&mut self, r: Rect, items: &[(String, bool, Act)]) {
+        self.p.fill(r, 12.0, self.c.well);
+        if items.is_empty() {
+            return;
+        }
+        let inner = r.inset(3.0, 3.0);
+        let gap = 3.0;
+        let avail = (inner.w - gap * (items.len() - 1) as f32).max(0.0);
+        let need: Vec<f32> = items.iter().map(|(label, on, _)| self.p.measure(label, 12.5, if *on { 600 } else { 400 }) + 16.0).collect();
+        let total = need.iter().sum::<f32>().max(0.001);
+        let mut x = inner.x;
+        for (i, ((label, on, act), w)) in items.iter().zip(need).enumerate() {
+            let cw = if i + 1 == items.len() { inner.right() - x } else { avail * w / total };
+            let cell = rect(x, inner.y, cw, inner.h);
+            x += cw + gap;
+            if *on {
+                self.p.fill(cell, 9.5, self.c.raised);
+            }
+            self.center(label, cell.inset(4.0, 0.0), 12.5, if *on { 600 } else { 400 }, if *on { self.c.text } else { self.c.dim });
+            let s = self.spot(cell, label, 9.5, act.clone());
+            s.role = Role::Radio(*on);
+        }
+    }
     pub fn field(&mut self, r: Rect, f: Field, placeholder: &str, glyph: Option<char>, size: f32) {
         let on = self.st.field == Some(f);
         self.p.fill(r, (r.h / 2.0).min(14.0), if on { self.c.raised } else { self.c.well });
