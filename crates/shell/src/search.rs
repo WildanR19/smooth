@@ -206,10 +206,28 @@ mod tests {
         st.results = results(&st, "notep");
         let can = |st: &State, on: bool| st.results[0].more.iter().any(|m| matches!(&m.2, Act::StartPin(id, x) if id == "notepad" && *x == on));
         assert!(can(&st, true) && !can(&st, false));
+        st.cfg.bar.follow_start_pins = false;
         st.cfg.bar.start_pins = Some(vec!["notepad".into()]);
         pins_changed(&mut st);
         assert!(can(&st, false) && !can(&st, true));
         assert!(st.results.iter().filter(|h| !matches!(h.act, Act::Launch(_))).all(|h| h.more.is_empty()));
+    }
+    #[test]
+    fn pinned_start_follows_windows_or_keeps_its_own() {
+        let mut st = state();
+        st.taskbar_pins = vec!["task".into()];
+        st.cfg.bar.follow_start_pins = true;
+        assert_eq!(crate::views::start::pinned(&st), ["task"]);
+        st.windows_start_pins = Some(vec!["win".into()]);
+        assert_eq!(crate::views::start::pinned(&st), ["win"]);
+        st.cfg.bar.follow_start_pins = false;
+        assert_eq!(crate::views::start::pinned(&st), ["task"]);
+        st.cfg.bar.start_pins = Some(vec!["own".into()]);
+        assert_eq!(crate::views::start::pinned(&st), ["own"]);
+        st.cfg.bar.follow_start_pins = true;
+        assert_eq!(crate::views::start::pinned(&st), ["win"]);
+        st.windows_start_pins = None;
+        assert_eq!(crate::views::start::pinned(&st), ["task"]);
     }
     #[test]
     fn an_app_can_be_found_and_removed() {

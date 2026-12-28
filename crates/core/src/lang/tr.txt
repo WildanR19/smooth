@@ -554,3 +554,5 @@ km/h = km/h
 10 s = 10 sn
 20 s = 20 sn
 Auto = Otomatik
+Follow Windows Start pins = Windows Başlat menüsündeki sabitlenmiş uygulamaları izle
+Takes the pinned apps of the Windows Start menu, in its order = Windows Başlat menüsündeki sabitlenmiş uygulamaları kendi sırasıyla kullanır

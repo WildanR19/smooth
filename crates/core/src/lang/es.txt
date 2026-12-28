@@ -554,3 +554,5 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Auto
+Follow Windows Start pins = Seguir las aplicaciones ancladas del menú Inicio de Windows
+Takes the pinned apps of the Windows Start menu, in its order = Usa las aplicaciones ancladas del menú Inicio de Windows, en su orden

@@ -9,7 +9,10 @@ use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::DeleteObject;
 use windows::Win32::Storage::EnhancedStorage::*;
-use windows::Win32::Storage::FileSystem::{FindCloseChangeNotification, FindFirstChangeNotificationW, FindNextChangeNotification, FILE_NOTIFY_CHANGE_DIR_NAME, FILE_NOTIFY_CHANGE_FILE_NAME};
+use windows::Win32::Storage::FileSystem::{
+    FindCloseChangeNotification, FindFirstChangeNotificationW, FindNextChangeNotification, FILE_NOTIFY_CHANGE, FILE_NOTIFY_CHANGE_DIR_NAME, FILE_NOTIFY_CHANGE_FILE_NAME,
+    FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_NOTIFY_CHANGE_SIZE,
+};
 use windows::Win32::Storage::Packaging::Appx::{GetStagedPackageOrigin, PackageOrigin, PackageOrigin_Inbox};
 use windows::Win32::System::Com::*;
 use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
@@ -413,6 +416,183 @@ fn pin(list: &[u8]) -> Option<Shortcut> {
     }
 }
 
+/// What is pinned to the Windows Start menu, in its order. `None` when the menu's state cannot be read.
+pub fn start_pins() -> Option<Vec<String>> {
+    let data = std::fs::read(start_menu_dir()?.join("start2.bin")).ok()?;
+    parse_start_pins(&decrypt_start2(&data)?)
+}
+
+fn start_menu_dir() -> Option<PathBuf> {
+    let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from)?;
+    Some(base.join(r"Packages\Microsoft.Windows.StartMenuExperienceHost_cw5n1h2txyewy\LocalState"))
+}
+
+fn parse_start_pins(plain: &[u8]) -> Option<Vec<String>> {
+    let v: serde_json::Value = serde_json::from_slice(plain).ok()?;
+    let list = v.get("pinnedList")?.as_array()?;
+    let mut out: Vec<String> = vec![];
+    for e in list {
+        let Some(raw) = e.get("id").and_then(|x| x.as_str()) else { continue };
+        let id = raw.strip_prefix("W~").or_else(|| raw.strip_prefix("P~")).unwrap_or(raw);
+        if !id.is_empty() && !out.iter().any(|o| o == id) {
+            out.push(id.to_string());
+        }
+    }
+    Some(out)
+}
+
+/// `start2.bin` is obfuscated with keys derived from its own FILETIME header; see
+/// lucky789741/Start2.bin for the format. Malformed or changed files are ignored.
+fn decrypt_start2(data: &[u8]) -> Option<Vec<u8>> {
+    const MAGIC: [u8; 16] = [0xE2, 0x7A, 0xE1, 0x4B, 0x01, 0xFC, 0x4D, 0x1B, 0x9C, 0x00, 0x81, 0x0B, 0xDE, 0x6E, 0x51, 0x85];
+    const HEADER: [u8; 16] = [0x4E, 0x5A, 0x5F, 0x47, 0x00, 0x5B, 0xB1, 0x49, 0x8A, 0x5C, 0x92, 0xAF, 0x90, 0x84, 0xF9, 0x5E];
+    if data.len() < 0x2C || data[..16] != MAGIC || data[16..32] != HEADER {
+        return None;
+    }
+    let ft_low = u32::from_le_bytes(data[0x20..0x24].try_into().ok()?);
+    let ft_high = u32::from_le_bytes(data[0x24..0x28].try_into().ok()?);
+    let total = u32::from_le_bytes(data[0x28..0x2C].try_into().ok()?) as usize;
+    let len = total.checked_sub(0x200)?;
+    if len == 0 || len % 16 != 0 {
+        return None;
+    }
+    let mut pad = Mt::new(0x00AF_4D97 ^ ft_low);
+    let pre = (pad.next() & 0x1FF) as usize;
+    let at = 0x2Cusize.checked_add(pre)?;
+    let ct = data.get(at..at.checked_add(len)?)?;
+    let (key, iv) = symmetric_keys(ft_high ^ ft_low ^ 0x3B21_D91E);
+    aes_decrypt(&key, &iv, ct)
+}
+
+/// Standard MT19937, as in C++11.
+struct Mt {
+    s: [u32; 624],
+    i: usize,
+}
+impl Mt {
+    fn new(seed: u32) -> Mt {
+        let mut s = [0u32; 624];
+        s[0] = seed;
+        for i in 1..624 {
+            let p = s[i - 1];
+            s[i] = (p ^ (p >> 30)).wrapping_mul(0x6C07_8965).wrapping_add(i as u32);
+        }
+        Mt { s, i: 624 }
+    }
+    fn next(&mut self) -> u32 {
+        if self.i >= 624 {
+            for i in 0..624 {
+                let y = (self.s[i] & 0x8000_0000) | (self.s[(i + 1) % 624] & 0x7FFF_FFFF);
+                let mut v = self.s[(i + 397) % 624] ^ (y >> 1);
+                if y & 1 != 0 {
+                    v ^= 0x9908_B0DF;
+                }
+                self.s[i] = v;
+            }
+            self.i = 0;
+        }
+        let mut y = self.s[self.i];
+        self.i += 1;
+        y ^= y >> 11;
+        y ^= (y << 7) & 0x9D2C_5680;
+        y ^= (y << 15) & 0xEFC6_0000;
+        y ^ (y >> 18)
+    }
+    fn discard(&mut self, n: usize) {
+        for _ in 0..n {
+            self.next();
+        }
+    }
+}
+
+fn uniform(mt: &mut Mt, range: u32) -> u32 {
+    if range == 0 {
+        return 0;
+    }
+    if range == u32::MAX {
+        return mt.next();
+    }
+    let bound = range as u64 + 1;
+    loop {
+        let v = mt.next() as u64;
+        let r = v % bound;
+        let ca = (u32::MAX as u64 / bound) <= (v / bound);
+        let cb = (u32::MAX as u64 % bound) != range as u64;
+        if !(ca && cb) {
+            return r as u32;
+        }
+    }
+}
+
+fn alpha_key(seed: u32, len: usize) -> Vec<u8> {
+    let mut mt = Mt::new(seed);
+    let v = loop {
+        let v = mt.next();
+        if v / 0x3E9 <= 0x417873 {
+            break v;
+        }
+    };
+    mt.discard((v % 0x3E9) as usize);
+    let mut out = Vec::with_capacity(len);
+    for _ in 0..len {
+        let w = loop {
+            let w = mt.next();
+            if w / 0x60 <= 0x2AAAAA9 {
+                break w;
+            }
+        };
+        out.push(((w % 0x60) + 0x20) as u8);
+    }
+    out
+}
+
+fn symmetric_keys(seed: u32) -> ([u8; 32], [u8; 16]) {
+    let mut mt = Mt::new(seed);
+    let key_seed = mt.next();
+    let key_len = 0x40 + uniform(&mut mt, 0x40) as usize;
+    let iv_seed = mt.next();
+    let key = alpha_key(key_seed, key_len);
+    let iv = alpha_key(iv_seed, 16);
+    let mut k = [0u8; 32];
+    k.copy_from_slice(&key[..32]);
+    let mut v = [0u8; 16];
+    v.copy_from_slice(&iv);
+    (k, v)
+}
+
+fn aes_decrypt(key: &[u8; 32], iv: &[u8; 16], ct: &[u8]) -> Option<Vec<u8>> {
+    use windows::Win32::Security::Cryptography::*;
+    unsafe {
+        let mut alg = BCRYPT_ALG_HANDLE::default();
+        BCryptOpenAlgorithmProvider(&mut alg, BCRYPT_AES_ALGORITHM, None, BCRYPT_OPEN_ALGORITHM_PROVIDER_FLAGS(0)).ok().ok()?;
+        let mode: Vec<u8> = "ChainingModeCBC\0".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        if BCryptSetProperty(BCRYPT_HANDLE(alg.0), BCRYPT_CHAINING_MODE, &mode, 0).is_err() {
+            let _ = BCryptCloseAlgorithmProvider(alg, 0);
+            return None;
+        }
+        let mut keyh = BCRYPT_KEY_HANDLE::default();
+        if BCryptGenerateSymmetricKey(alg, &mut keyh, None, key, 0).is_err() {
+            let _ = BCryptCloseAlgorithmProvider(alg, 0);
+            return None;
+        }
+        let mut out = vec![0u8; ct.len()];
+        let mut written = 0u32;
+        let mut iv_buf = *iv;
+        let r = BCryptDecrypt(keyh, Some(ct), None, Some(&mut iv_buf[..]), Some(&mut out), &mut written, BCRYPT_FLAGS(0));
+        let _ = BCryptDestroyKey(keyh);
+        let _ = BCryptCloseAlgorithmProvider(alg, 0);
+        r.ok().ok()?;
+        out.truncate(written as usize);
+        // PKCS#7 padding.
+        let pad = *out.last()? as usize;
+        if pad == 0 || pad > 16 || pad > out.len() || !out[out.len() - pad..].iter().all(|&b| b as usize == pad) {
+            return None;
+        }
+        out.truncate(out.len() - pad);
+        Some(out)
+    }
+}
+
 /// Recently used documents, newest first: name and full path.
 pub fn recent(max: usize) -> Vec<(String, String)> {
     let Some(dir) = std::env::var_os("APPDATA") else { return vec![] };
@@ -464,7 +644,10 @@ enum Source {
 }
 impl Source {
     fn dir(path: &Path, subtree: bool) -> Option<Source> {
-        let h = unsafe { FindFirstChangeNotificationW(&HSTRING::from(path.as_os_str()), subtree, FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME) }.ok()?;
+        Source::watching(path, subtree, FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME)
+    }
+    fn watching(path: &Path, subtree: bool, mask: FILE_NOTIFY_CHANGE) -> Option<Source> {
+        let h = unsafe { FindFirstChangeNotificationW(&HSTRING::from(path.as_os_str()), subtree, mask) }.ok()?;
         (!h.is_invalid()).then_some(Source::Dir(h))
     }
     fn reg(root: HKEY, path: &str) -> Option<Source> {
@@ -555,6 +738,22 @@ pub fn watch(post: Post<()>) {
     });
 }
 
+/// Reports whenever the pinned apps of the Windows Start menu change; sleeps in between.
+pub fn watch_start_pins(post: Post<()>) {
+    let Some(dir) = start_menu_dir() else { return };
+    crate::util::thread("start-pins-watch", move || {
+        let mask = FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_SIZE;
+        let source = Source::watching(&dir, false, mask).or_else(|| {
+            // The Start menu has not written its state yet: watch the package until it does.
+            let package = dir.parent()?;
+            Source::watching(package, true, mask)
+        });
+        if let Some(source) = source {
+            wait_loop(vec![source], None, post);
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -609,6 +808,27 @@ mod tests {
             let _ = CloseHandle(stop);
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn start2_keys_match_the_worked_example() {
+        let (key, iv) = symmetric_keys(0x86E0_D8E6);
+        let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
+        assert_eq!(hex(&key), "46706c567427556a6445585c68695c6f4b27282b7e6335246925542b2b785a26");
+        assert_eq!(hex(&iv), "5f394146726c494e3943437222596e6e");
+    }
+    #[test]
+    fn start2_pins_drop_the_kind_prefix() {
+        let json =
+            br#"{"pinnedList":[{"id":"W~MSEdge","pinnedBy":32},{"id":"P~Microsoft.WindowsNotepad_8wekyb3d8bbwe!App","pinnedBy":32},{"id":"W~D:\\Apps\\tool.exe","pinnedBy":4},{"id":"W~MSEdge"}]}"#;
+        assert_eq!(parse_start_pins(json).unwrap(), ["MSEdge", "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App", r"D:\Apps\tool.exe"]);
+    }
+    #[test]
+    fn start_pins_of_this_pc_are_readable() {
+        let Some(data) = start_menu_dir().and_then(|d| std::fs::read(d.join("start2.bin")).ok()) else { return };
+        let plain = decrypt_start2(&data).expect("start2.bin decrypts");
+        let pins = parse_start_pins(&plain).expect("start2.bin is Start menu state");
+        assert!(pins.iter().all(|p| !p.starts_with("W~") && !p.starts_with("P~")));
+        assert!(start_pins().is_some());
     }
     #[test]
     fn a_shortcut_keeps_its_arguments() {

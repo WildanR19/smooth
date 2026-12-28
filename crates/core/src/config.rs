@@ -203,7 +203,10 @@ pub struct Bar {
     pub pins: Option<Vec<String>>,
     pub hidden_apps: Vec<String>,
     pub icons: BTreeMap<String, String>,
+    /// App ids of Smooth's own Start pins. `None` until the first change: then the taskbar's pins are used.
     pub start_pins: Option<Vec<String>>,
+    /// Take the pins of the Windows Start menu instead of Smooth's own.
+    pub follow_start_pins: bool,
     /// Persistent notification icon identities, in the order they were pinned.
     pub tray_pins: Vec<String>,
 }
@@ -355,6 +358,7 @@ impl Default for Bar {
             hidden_apps: vec![],
             icons: BTreeMap::new(),
             start_pins: None,
+            follow_start_pins: true,
             tray_pins: vec![],
         }
     }
@@ -480,6 +484,16 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn start_pins_follow_windows_unless_told_otherwise() {
+        assert!(Config::default().bar.follow_start_pins);
+        assert!(Config::parse("[bar]\nstart_pins = [\"a\"]").bar.follow_start_pins);
+        assert!(!Config::parse("[bar]\nfollow_start_pins = false").bar.follow_start_pins);
+        let mut c = Config::default();
+        c.bar.follow_start_pins = false;
+        assert!(!Config::parse(&toml::to_string_pretty(&c).unwrap()).bar.follow_start_pins);
+    }
+
     #[test]
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
         let mut c = Config::parse("[bar]\nmagnify = false");

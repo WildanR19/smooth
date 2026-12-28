@@ -553,3 +553,5 @@ km/h = km/h
 10 s = 10초
 20 s = 20초
 Auto = 자동
+Follow Windows Start pins = Windows 시작 메뉴에 고정된 앱 따르기
+Takes the pinned apps of the Windows Start menu, in its order = Windows 시작 메뉴에 고정된 앱을 순서대로 사용합니다

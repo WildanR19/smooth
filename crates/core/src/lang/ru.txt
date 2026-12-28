@@ -551,3 +551,5 @@ km/h = км/ч
 10 s = 10 с
 20 s = 20 с
 Auto = Авто
+Follow Windows Start pins = Использовать закреплённые приложения меню «Пуск» Windows
+Takes the pinned apps of the Windows Start menu, in its order = Берёт закреплённые приложения меню «Пуск» Windows в их порядке

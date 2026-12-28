@@ -554,3 +554,5 @@ km/h = km/h
 10 s = 10 秒
 20 s = 20 秒
 Auto = 自動
+Follow Windows Start pins = Windows のスタート メニューのピン留めされたアプリに従う
+Takes the pinned apps of the Windows Start menu, in its order = Windows のスタート メニューでピン留めされたアプリをその順序で使用します

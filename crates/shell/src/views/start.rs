@@ -13,8 +13,15 @@ const ROW: f32 = 50.0;
 const CARD: f32 = 198.0;
 const LINE: f32 = 34.0;
 
-/// What is pinned in Start: the user's choice, or else the taskbar's pins.
+/// What is pinned in Start: the Windows Start menu's pins while following them, else
+/// Smooth's own list, or else the taskbar's pins.
 pub fn pinned(st: &State) -> Vec<String> {
+    if st.cfg.bar.follow_start_pins {
+        if let Some(p) = &st.windows_start_pins {
+            return p.clone();
+        }
+        return st.pins().to_vec();
+    }
     match &st.cfg.bar.start_pins {
         Some(p) => p.clone(),
         None => st.pins().to_vec(),

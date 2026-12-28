@@ -554,3 +554,5 @@ km/h = km/h
 10 s = 10 秒
 20 s = 20 秒
 Auto = 自動
+Follow Windows Start pins = 跟隨 Windows 開始功能表中釘選的應用程式
+Takes the pinned apps of the Windows Start menu, in its order = 依序使用 Windows 開始功能表中釘選的應用程式

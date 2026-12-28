@@ -347,7 +347,9 @@ impl App {
         wins::watch(a.link.post(Msg::Windows));
         os::privacy::watch(a.link.post(Msg::InUse));
         os::apps::watch(a.link.post(|()| Msg::AppsChanged));
+        os::apps::watch_start_pins(a.link.post(|()| Msg::StartPinsChanged));
         a.refresh_apps();
+        jobs::start_pins(&a.link);
         a.wallpaper();
         a.power();
         let now = Instant::now();
@@ -1075,6 +1077,15 @@ impl App {
                 self.mend_pins();
                 self.windows();
             }
+            Msg::StartPins(v) => {
+                if st.windows_start_pins != v {
+                    st.windows_start_pins = v;
+                    self.mend_pins();
+                    crate::search::pins_changed(&mut self.st);
+                    self.dirty |= topic::APPS | topic::SEARCH;
+                }
+            }
+            Msg::StartPinsChanged => jobs::start_pins(&self.link),
             Msg::Name(exe, name) => {
                 st.names.insert(exe, name);
                 self.dirty |= topic::APPS | topic::STATS;
@@ -1384,7 +1395,9 @@ impl App {
         let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
         let mend = |v: &[String]| smooth_core::tasks::mend(v, &st.shortcuts, &apps);
         let (bar, start) = (st.cfg.bar.pins.as_deref().map(mend), st.cfg.bar.start_pins.as_deref().map(mend));
+        let windows_start = st.windows_start_pins.as_deref().map(mend);
         st.taskbar_pins = mend(&st.taskbar_pins);
+        st.windows_start_pins = windows_start;
         self.set(|c| (c.bar.pins, c.bar.start_pins) = (bar, start));
     }
 
@@ -1700,6 +1713,7 @@ impl App {
                 (self.st.results, self.st.selected) = (vec![], 0);
                 self.set_field(Some(Field::Search));
                 self.refresh_apps();
+                jobs::start_pins(&self.link);
                 if self.st.cfg.search.recent {
                     jobs::recent(&self.link);
                 }

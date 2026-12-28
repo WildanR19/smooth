@@ -552,3 +552,5 @@ km/h = km/h
 10 s = 10 mp
 20 s = 20 mp
 Auto = Auto
+Follow Windows Start pins = A Windows Start menüjének kitűzött alkalmazásainak követése
+Takes the pinned apps of the Windows Start menu, in its order = A Windows Start menüjének kitűzött alkalmazásait használja, annak sorrendjében

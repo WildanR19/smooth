@@ -85,7 +85,24 @@ impl App {
                 if on {
                     v.push(id);
                 }
-                self.set(|c| c.bar.start_pins = Some(v));
+                self.set(|c| {
+                    c.bar.start_pins = Some(v);
+                    c.bar.follow_start_pins = false;
+                });
+            }
+            Act::StartFollow(on) => {
+                if on {
+                    self.set(|c| c.bar.follow_start_pins = true);
+                } else {
+                    // An old copy of the Windows list is dropped, so Smooth's own pins show.
+                    let copied = self.st.cfg.bar.start_pins.is_some() && self.st.cfg.bar.start_pins == self.st.windows_start_pins;
+                    self.set(|c| {
+                        c.bar.follow_start_pins = false;
+                        if copied {
+                            c.bar.start_pins = None;
+                        }
+                    });
+                }
             }
             Act::Uninstall(id) => {
                 self.expect();

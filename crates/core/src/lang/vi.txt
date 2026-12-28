@@ -555,3 +555,5 @@ km/h = km/h
 10 s = 10 giây
 20 s = 20 giây
 Auto = Tự động
+Follow Windows Start pins = Theo các ứng dụng được ghim trong menu Start của Windows
+Takes the pinned apps of the Windows Start menu, in its order = Dùng các ứng dụng được ghim trong menu Start của Windows theo đúng thứ tự

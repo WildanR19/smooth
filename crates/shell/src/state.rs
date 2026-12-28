@@ -163,6 +163,8 @@ pub enum Act {
     Pin(String),
     Unpin(String),
     StartPin(String, bool),
+    /// Follow the Windows Start menu's pinned apps, or keep a list of one's own.
+    StartFollow(bool),
     Uninstall(String),
     HideApp(String),
     ChooseIcon(String),
@@ -365,6 +367,8 @@ pub struct State {
     pub tasks: Vec<Task>,
     pub order: Vec<String>,
     pub taskbar_pins: Vec<String>,
+    /// What the Windows Start menu has pinned, in its order. `None` if it cannot be read.
+    pub windows_start_pins: Option<Vec<String>>,
     /// The same pins as Windows keeps them.
     pub shortcuts: Vec<smooth_core::tasks::Shortcut>,
     pub icons: RefCell<HashMap<String, Option<Rc<Bitmap>>>>,
@@ -457,6 +461,7 @@ impl State {
             tasks: vec![],
             order: vec![],
             taskbar_pins: vec![],
+            windows_start_pins: None,
             shortcuts: vec![],
             icons: Default::default(),
             wanted: Default::default(),
