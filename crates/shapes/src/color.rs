@@ -157,7 +157,7 @@ impl Palette {
                 dark,
                 text: rgb(0xf6f6f8),
                 dim: Color::WHITE.alpha(0.66),
-                faint: Color::WHITE.alpha(0.42),
+                faint: Color::WHITE.alpha(0.52),
                 card: Color::WHITE.alpha(0.065),
                 track: Color::WHITE.alpha(0.12),
                 well: Color::WHITE.alpha(0.065),
@@ -185,7 +185,7 @@ impl Palette {
                 dark,
                 text: rgb(0x16161a),
                 dim: Color::BLACK.alpha(0.62),
-                faint: Color::BLACK.alpha(0.44),
+                faint: Color::BLACK.alpha(0.58),
                 card: Color::WHITE.alpha(0.46),
                 track: Color::BLACK.alpha(0.08),
                 well: Color::BLACK.alpha(0.055),
@@ -232,6 +232,24 @@ mod tests {
         assert!(!(20.0..=330.0).contains(&h), "{h}");
         assert_eq!(accent(&img(0x404040, 100)), None);
         assert_eq!(accent(&[]), None);
+    }
+    #[test]
+    fn faint_text_is_readable_on_cards_and_solid() {
+        fn over(top: Color, base: Color) -> Color {
+            Color { r: top.r * top.a + base.r * (1.0 - top.a), g: top.g * top.a + base.g * (1.0 - top.a), b: top.b * top.a + base.b * (1.0 - top.a), a: 1.0 }
+        }
+        for h in (0..360).step_by(15) {
+            for dark in [true, false] {
+                let p = Palette::new(dark, vivid(Color::from_hsl(h as f32, 0.9, 0.4)), 0.7);
+                let card = over(p.card, p.solid);
+                let faint = over(p.faint, card);
+                assert!(faint.contrast(card) >= 4.5, "hue {h} dark {dark}: {}", faint.contrast(card));
+                let faint = over(p.faint, p.solid);
+                assert!(faint.contrast(p.solid) >= 4.5, "hue {h} dark {dark}: {}", faint.contrast(p.solid));
+                let dim = over(p.dim, card);
+                assert!(dim.contrast(card) > over(p.faint, card).contrast(card), "dim outshines faint on hue {h} dark {dark}");
+            }
+        }
     }
     #[test]
     fn text_is_readable_on_every_accent() {
