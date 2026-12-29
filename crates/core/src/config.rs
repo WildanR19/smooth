@@ -1,4 +1,5 @@
 //! Settings. One TOML file; anything missing or wrong falls back to its default.
+use crate::agents::Maker;
 use crate::color::Color;
 use crate::feeds::Town;
 use crate::stash::Stash;
@@ -17,7 +18,10 @@ macro_rules! choice {
     };
 }
 
-choice!(Edge { Bottom, Top });
+choice!(
+    /// Where on the screen the bar is. At the left and the right it stands upright.
+    Edge { Bottom, Top, Left, Right }
+);
 choice!(
     /// Which open apps the bar of a screen shows, when there is one on every screen. `MainAndOwn`: all of them on the
     /// main one, elsewhere those with a window there. `Own`: on each those with a window there; pins stay on the main one.
@@ -76,16 +80,16 @@ choice!(
     Count { Left, Used }
 );
 choice!(
-    /// How much of the AI limits the bar shows: only rings, one inside the other, or also words.
-    Detail { Rings, Numbers, Names }
+    /// How much of the AI limits the bar shows: only rings, one inside the other or side by side, or also numbers, with symbols or names.
+    Detail { Rings, Apart, Numbers, Marks, Names }
 );
 choice!(
-    /// Which news of the agents in T3 Code the pill tells: none, only when one cannot go on alone, or also when one is done.
+    /// Which news of the agents in a program the pill tells: none, only when one cannot go on alone, or also when one is done.
     Agents { Off, Needed, All }
 );
 choice!(
     /// Where an AI account is shown.
-    Seat { Bar, Panel, Hidden }
+    Showing { Bar, Panel, Hidden }
 );
 choice!(
     /// What the disk island tells: the space that is left, or how busy the drive is.
@@ -779,6 +783,11 @@ impl Bar {
     pub const GROWTH_MAX: f32 = 1.8;
     pub const RECENT_MAX: u8 = 5;
 
+    /// Whether panels open beside the bar and leave the islands where they are. Next to an upright one they always do: most
+    /// are so high that hardly an island would keep its place.
+    pub fn floats(&self) -> bool {
+        self.floating_panels || self.edge.upright()
+    }
     /// How far an icon really grows: big ones have less room before they lie on their neighbours.
     pub fn grows(&self) -> f32 {
         self.growth.min(47.0 / self.icon_size)
@@ -958,7 +967,11 @@ pub struct Alerts {
     /// Also over a video or a game.
     pub over_full: bool,
     pub seconds: u32,
+    /// Those of T3 Code.
     pub agents: Agents,
+    /// The sessions of GitHub Copilot, and those of OpenCode.
+    pub copilot: Agents,
+    pub opencode: Agents,
     /// Screenshots wait in the pill for a moment, to be dragged somewhere.
     pub shots: bool,
     /// So do files that were downloaded.
@@ -995,14 +1008,23 @@ pub struct Ai {
     /// Read what the Claude app and Claude Code tell.
     pub claude: bool,
     pub codex: bool,
+    /// Ask Claude Code itself, which starts it for a moment. The same for Codex.
+    pub ask_claude: bool,
+    pub ask_codex: bool,
+    /// Read what Orca writes down.
+    pub orca: bool,
     /// Files and https addresses with numbers of one's own.
     pub sources: Vec<String>,
     pub number: Number,
+    /// The session and the week next to each other, whatever `number` says.
+    pub both: bool,
     pub count: Count,
     pub detail: Detail,
+    /// In the panel one card for each service, with its accounts in short lines.
+    pub grouped: bool,
     pub warn: bool,
     /// By account. For the others see `usage::seats`.
-    pub accounts: BTreeMap<String, Seat>,
+    pub accounts: BTreeMap<String, Showing>,
 }
 
 impl General {
@@ -1179,6 +1201,18 @@ impl Default for SearchCfg {
         }
     }
 }
+impl Alerts {
+    pub fn of(&self, by: Maker) -> Agents {
+        match by {
+            Maker::T3 => self.agents,
+            Maker::Copilot => self.copilot,
+            Maker::OpenCode => self.opencode,
+        }
+    }
+    pub fn any_agents(&self) -> bool {
+        Maker::ALL.iter().any(|m| self.of(*m) != Agents::Off)
+    }
+}
 impl Default for Alerts {
     fn default() -> Self {
         Self {
@@ -1193,6 +1227,8 @@ impl Default for Alerts {
             over_full: false,
             seconds: 6,
             agents: Agents::Off,
+            copilot: Agents::Off,
+            opencode: Agents::Off,
             shots: true,
             downloads: false,
             muted: vec![],
@@ -1212,7 +1248,22 @@ impl Default for Feeds {
 
 impl Default for Ai {
     fn default() -> Self {
-        Self { t3: true, claude: true, codex: true, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, warn: true, accounts: BTreeMap::new() }
+        Self {
+            t3: true,
+            claude: true,
+            codex: true,
+            ask_claude: false,
+            ask_codex: false,
+            orca: false,
+            sources: vec![],
+            number: Number::Fullest,
+            both: false,
+            count: Count::Left,
+            detail: Detail::Rings,
+            grouped: false,
+            warn: true,
+            accounts: BTreeMap::new(),
+        }
     }
 }
 impl Ai {
@@ -1709,10 +1760,15 @@ mod tests {
         assert_eq!(c.bar.order, [Island::Tray, Island::Status, Island::Apps, Island::Pill]);
         assert_eq!(c.bar.pins, Some(vec!["a".into(), "b".into()]));
         let c = Config::parse("[ai.accounts]\nclaude = \"hidden\"\ncodex = \"somewhere\"\n");
-        assert_eq!(c.ai.accounts, BTreeMap::from([("claude".into(), Seat::Hidden)]));
+        assert_eq!(c.ai.accounts, BTreeMap::from([("claude".into(), Showing::Hidden)]));
         // Nothing in it makes sense, or it is only whole with all its parts.
         assert_eq!(Config::parse("[bar]\norder = [\"x\", 1]\n").bar.order, Bar::default().order);
         assert_eq!(Config::parse("[weather.town]\nname = \"Rome\"\nregion = \"\"\nlat = \"x\"\nlon = 1.0\n").weather.town, None);
+    }
+    #[test]
+    fn no_program_is_asked_unless_somebody_wants_it() {
+        let ai = |s: &str| Config::parse(s).ai;
+        assert!(!ai("[ai]\ncodex = false\n").ask_claude && !ai("").ask_codex && !ai("").orca && ai("[ai]\nask_codex = true\n").ask_codex);
     }
     #[test]
     fn limits_count_down_unless_told_otherwise() {

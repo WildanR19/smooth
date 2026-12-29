@@ -1,5 +1,6 @@
 //! The program: one thread that waits, hears what happened, changes the state and repaints
 //! what the change touched. Between events it sleeps.
+use crate::ask::Audience;
 use crate::icons::FACE;
 use crate::jobs::{self, Link, Loader, Msg};
 use crate::overlay::{floats, in_the_middle, Overlay, Panel, Scene, Shown, Side, Slot};
@@ -7,13 +8,13 @@ use crate::state::*;
 use crate::surface::{Place, Poke, LEAP};
 use crate::ui::g;
 use crate::update::Answer;
-use crate::views::{self, topic};
+use crate::views::{self, bar, topic};
 use crate::win::{self, Call, Ev};
 use smooth_compose::{Bitmap, Gfx};
-use smooth_core::agents::{Agent, Phase};
+use smooth_core::agents::{Agent, Maker, Phase};
 use smooth_core::color::Color;
 use smooth_core::config::{
-    Agents, AppsAs, AppsOn, Backing, Config, Corner, DiskShows, Edge, Glass, GpuShows, Hide, Island, MotionSpeed, MotionStyle, Scrolling, Seat, Shows, StartButton, Symbol, TellOn, Theme, Tile,
+    Agents, AppsAs, AppsOn, Backing, Config, Corner, DiskShows, Edge, Glass, GpuShows, Hide, Island, MotionSpeed, MotionStyle, Scrolling, Showing, Shows, StartButton, Symbol, TellOn, Theme, Tile,
 };
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
@@ -147,6 +148,8 @@ const PAINT_AGAIN: u32 = 8;
 const GIVE_BACK: u32 = 3;
 /// How long a login code is offered.
 const CODE: Duration = Duration::from_secs(45);
+/// How long the pill of an upright bar lies there for what has just begun.
+const TOLD: Duration = Duration::from_millis(3500);
 /// How often to look for a new version, in milliseconds.
 const LOOK: u64 = 6 * 60 * 60_000;
 
@@ -156,6 +159,18 @@ const OWN: &str = "events.json";
 const STASH: &str = "stash.json";
 const SCREEN: &str = "screen.json";
 const HABITS: &str = "habits.json";
+
+/// Where the agents of a program come from.
+#[derive(Default)]
+struct AgentsOf {
+    /// When these were last written.
+    at: Vec<Option<(u64, SystemTime)>>,
+    /// The files that tell about the sessions of GitHub Copilot.
+    files: Vec<PathBuf>,
+    looked: Option<Instant>,
+    /// They could be read before, so what is different is news.
+    known: bool,
+}
 
 /// What must be written to disk.
 #[derive(Default)]
@@ -260,8 +275,9 @@ pub struct App {
     walls: HashMap<isize, Rc<Bitmap>>,
     /// How full each limit was at the last look: account, limit, length.
     used_up: HashMap<(String, String, i64), f32>,
-    /// When T3 Code last wrote something.
-    agents_at: Option<(u64, std::time::SystemTime)>,
+    /// The files with limits of one's own.
+    sources: Vec<(String, Option<os::files::Watch>)>,
+    agents: [AgentsOf; Maker::ALL.len()],
     /// The app whose message was clicked, and the window that was in front then.
     pub unanswered: Option<(String, isize)>,
     // The pointer and the keyboard.
@@ -337,6 +353,8 @@ pub struct App {
     failed: u32,
     /// How often in a row not everything could be painted.
     unpainted: u32,
+    /// What the pill of an upright bar has said last, see `State::pill_news`.
+    told: Option<String>,
     pub tray_click: Option<(usize, Instant)>,
     pub tray_hover: tray::Hover,
     /// Apps being started, how many windows each had before, and how many hops are left.
@@ -463,7 +481,8 @@ impl App {
             lister: wins::Lister::default(),
             walls: HashMap::new(),
             used_up: HashMap::new(),
-            agents_at: None,
+            sources: vec![],
+            agents: Default::default(),
             unanswered: None,
             hover: None,
             edge: None,
@@ -506,6 +525,7 @@ impl App {
             said: (String::new(), Instant::now()),
             failed: 0,
             unpainted: 0,
+            told: None,
             tray_click: None,
             tray_hover: Default::default(),
             starting: vec![],
@@ -551,7 +571,10 @@ impl App {
             os::downloads::watch(a.link.post(Msg::Downloaded));
         }
         os::apps::watch(a.link.post(|()| Msg::AppsChanged));
-        os::files::watch(&util::data_dir(), a.link.post(|()| Msg::DataChanged));
+        let link = a.link.clone();
+        // To the very end.
+        std::mem::forget(os::files::watch(&util::data_dir(), move || link.send(Msg::DataChanged)));
+        a.watch_sources();
         a.refresh_apps();
         os::wallpaper::watch(a.link.post(|()| Msg::DesktopChanged));
         a.wallpaper();
@@ -641,6 +664,7 @@ impl App {
             if self.dirty & topic::TRAY != 0 {
                 self.check_tray();
             }
+            self.tell();
             self.aside();
             let dirty = std::mem::take(&mut self.dirty);
             self.refresh(dirty);
@@ -661,6 +685,15 @@ impl App {
         // Scrolling paints on its own, without a refresh.
         self.fetch();
         self.timers.iter().map(|t| t.1).chain(next).min()
+    }
+
+    /// The pill of an upright bar says in full what has just begun, before it goes on in short.
+    fn tell(&mut self) {
+        let news = self.st.cfg.bar.edge.upright().then(|| self.st.pill_news()).flatten();
+        if news != self.told {
+            self.st.told_until = news.is_some().then(|| Instant::now() + TOLD);
+            self.told = news;
+        }
     }
 
     fn refresh(&mut self, dirty: u32) {
@@ -809,6 +842,7 @@ impl App {
             st.volume_until,
             st.keyboard_until,
             st.song_until,
+            st.told_until,
             st.light.map(|l| l.1),
             st.hint.as_ref().map(|h| h.until),
             st.toast.as_ref().map(|t| t.until),
@@ -1051,20 +1085,19 @@ impl App {
                 }
             }
             Tick::Limits => {
-                jobs::limits(&self.link, &self.st.cfg.ai);
+                let by = match self.panel() {
+                    Some(What::Widget(Island::Ai) | What::Settings(Page::Ai)) => Audience::Panel,
+                    _ if self.shows(|i| i == Island::Ai) => Audience::Bar,
+                    _ => Audience::Nobody,
+                };
+                jobs::limits(&self.link, &self.st.cfg.ai, by);
                 self.after(Tick::Limits, if self.st.cfg.bar.zone(Island::Ai).is_some() { 60_000 } else { 600_000 });
             }
-            Tick::Agents if self.st.cfg.alerts.agents != Agents::Off => {
-                let now = smooth_platform::agents::root().and_then(|r| smooth_platform::agents::stamp(&r));
-                if now != self.agents_at {
-                    self.agents_at = now;
-                    jobs::agents(&self.link);
-                }
-                self.after(Tick::Agents, self.pause());
-            }
             Tick::Agents => {
-                (self.agents_at, self.st.agents) = (None, None);
-                self.dirty |= topic::APPS | topic::PILL;
+                Maker::ALL.into_iter().for_each(|by| self.look_at_agents(by));
+                if self.st.cfg.alerts.any_agents() {
+                    self.after(Tick::Agents, self.pause());
+                }
             }
             Tick::Update => {
                 if self.st.cfg.general.updates {
@@ -1190,7 +1223,7 @@ impl App {
                 if on {
                     self.after(Tick::Display, 1500);
                     self.after(Tick::Look, 0);
-                    if self.st.cfg.alerts.agents != Agents::Off {
+                    if self.st.cfg.alerts.any_agents() {
                         self.after(Tick::Agents, 0);
                     }
                 }
@@ -1655,6 +1688,10 @@ impl App {
             Msg::Downloaded(d) => self.downloaded(d),
             Msg::Dragged => self.drag_on(),
             Msg::Taken(yes) => self.taken(yes),
+            Msg::Unheard(id) => {
+                self.unanswered = None;
+                self.show(&id);
+            }
             Msg::NotOpened(name) => self.say(tr("That did not work"), &name),
             Msg::Dropped(all, after) => self.pin_dropped(&all, after.as_deref()),
             Msg::Icon(k, p) => {
@@ -1793,6 +1830,8 @@ impl App {
                 }
                 self.limits();
             }
+            // Not at once, as many write in pieces.
+            Msg::MoreLimits => self.after(Tick::Limits, 1000),
             Msg::Release(a) => self.newest(a),
             Msg::Fetched(v) => {
                 if st.update.busy() {
@@ -1812,9 +1851,10 @@ impl App {
                 self.st.update.stage = Stage::Failed(e);
                 self.dirty |= topic::UPDATE;
             }
-            Msg::Agents(now) => {
-                if now != st.agents {
-                    self.agents(now);
+            Msg::Agents(by, now, files) => {
+                if st.cfg.alerts.of(by) != Agents::Off {
+                    self.agents[by as usize].files = files;
+                    self.agents(by, now);
                 }
             }
             Msg::Wallpaper(small, accent, blurred) => {
@@ -2073,12 +2113,17 @@ impl App {
     fn progress(&self) -> bool {
         self.st.cfg.pill.progress && self.sees_music()
     }
-    /// The screen where the pointer is on music in the pill, and how wide that is.
+    /// The screen where the pointer is on music in the pill, and how wide that is. On an upright bar the pill has more to
+    /// say than there is room for, whatever it is.
     fn over_music(&self) -> Option<(isize, f32)> {
         let (win, slot @ Slot::Bar(Island::Pill), _) = self.hover? else { return None };
         let s = self.screens.iter().find(|s| s.input == win)?;
         let f = s.surface(slot).filter(|f| f.what == What::Island(Island::Pill))?;
-        (self.st.cfg.pill.keys && self.st.pill(s.m.id) == Pill::Media).then_some((s.m.id, f.rect.w))
+        let what = self.st.pill(s.m.id);
+        if s.edge.upright() {
+            return matches!(what, Pill::Media | Pill::Timer | Pill::Next(..) | Pill::Agents).then(|| (s.m.id, bar::pill_width(&self.st, &self.gfx.shared, s.ctx)));
+        }
+        (self.st.cfg.pill.keys && what == Pill::Media).then_some((s.m.id, f.rect.w))
     }
     /// Its keys come when the pointer rests there, not when it passes by, and go with it.
     pub fn media_keys(&mut self) {
@@ -2161,9 +2206,9 @@ impl App {
     /// Keep maximised windows off the bar, or keep an eye on whether they reach it.
     fn reserve(&mut self) {
         let c = &self.st.cfg;
-        // Nothing else tells that a window was maximised by its button. A hidden bar at the top has to know it too, to
-        // leave the window in front its buttons.
-        let follow = |h: Hide| h == Hide::Covered || h == Hide::Maximised || h == Hide::Always && c.bar.edge == Edge::Top;
+        // Nothing else tells that a window was maximised by its button. A hidden bar at the top or the right has to know it
+        // too, to leave the window in front its buttons.
+        let follow = |h: Hide| h == Hide::Covered || h == Hide::Maximised || h == Hide::Always && matches!(c.bar.edge, Edge::Top | Edge::Right);
         wins::FOLLOW.store(c.bar.backing == Backing::Filled || self.screens.iter().any(|s| follow(self.st.hide_on(s.m.id))), Relaxed);
         let on = c.bar.reserve_space && c.general.replace_taskbar && !self.run.trial && !self.xbox;
         for s in &mut self.screens {
@@ -2383,8 +2428,8 @@ impl App {
             self.dirty |= topic::CLOCK;
         }
         for s in &mut self.screens {
-            let top = self.st.cfg.bar.edge == Edge::Top && self.st.hide_on(s.m.id) != Hide::Never;
-            let on = top && self.st.wins.iter().any(|w| !w.minimized && wins::reaches(w.hwnd, s.m.id, s.corner()));
+            let there = matches!(s.edge, Edge::Top | Edge::Right) && self.st.hide_on(s.m.id) != Hide::Never;
+            let on = there && self.st.wins.iter().any(|w| !w.minimized && wins::reaches(w.hwnd, s.m.id, s.corner()));
             s.spare(&self.st, on);
         }
         if let Some(m) = self.revealed {
@@ -2473,18 +2518,20 @@ impl App {
     /// How far the pointer is from the edge the bar is at, if it is on that screen.
     pub fn depth(&self, s: &Overlay) -> Option<i32> {
         let (x, y) = self.pointer();
-        (util::monitor_at(x, y) == s.m.id).then_some(if self.st.cfg.bar.edge == Edge::Bottom { s.m.y + s.m.h - y } else { y - s.m.y })
+        (util::monitor_at(x, y) == s.m.id).then(|| s.off_edge((x, y)))
     }
     /// Where along the bar the pointer is, if it is on that screen.
     fn along(&self, s: &Overlay) -> Option<f32> {
         let (x, y) = self.pointer();
-        (util::monitor_at(x, y) == s.m.id).then(|| s.point(x - s.m.x, 0).0)
+        (util::monitor_at(x, y) == s.m.id).then(|| s.along((x, y)))
     }
     pub fn at_edge(&self, s: &Overlay) -> bool {
-        self.depth(s).is_some_and(|d| (d as f32) <= (6.0 * s.scale).max(4.0)) && !s.spares(self.pointer().0)
+        self.depth(s).is_some_and(|d| (d as f32) <= (6.0 * s.scale).max(4.0)) && !s.spares(self.pointer())
     }
     fn near(&self, s: &Overlay) -> bool {
-        self.depth(s).is_some_and(|d| (d as f32) < (72.0 + self.st.cfg.bar.distance) * s.scale)
+        // The pill of an upright bar can be much deeper than the others.
+        let on_it = s.edge.upright() && matches!(self.hover, Some((w, Slot::Bar(_), _)) if w == s.input);
+        on_it || self.depth(s).is_some_and(|d| (d as f32) < (72.0 + self.st.cfg.bar.distance) * s.scale)
     }
 
     fn power(&mut self) -> bool {
@@ -2882,8 +2929,8 @@ impl App {
         if again || self.told_by_shot(&n.aumid) {
             return;
         }
-        // The agents of T3 Code are told about by `agents`, which knows the thread.
-        if self.st.cfg.alerts.agents != Agents::Off && self.st.t3().is_some_and(|a| a.id == self.st.sender(&n)) {
+        // Agents are told about by `agents`, which knows the thread. OpenCode has more to say than it writes down.
+        if [Maker::T3, Maker::Copilot].iter().any(|m| self.st.cfg.alerts.of(*m) != Agents::Off && self.st.app_by(*m).is_some_and(|a| a.id == self.st.sender(&n))) {
             return;
         }
         let secs = Duration::from_secs(self.st.cfg.alerts.seconds as u64);
@@ -2912,7 +2959,7 @@ impl App {
         if self.st.cfg.alerts.flashing && !told && !self.st.cfg.alerts.muted.contains(&id) {
             let app = self.st.app_name(&id);
             let body = tr("Wants your attention").into();
-            self.toast(notify::Note { id: 0, app: app.clone(), aumid: id, title: app, body, at: util::now(), face: None, link: None, source: None, tray: None, asks: false });
+            self.toast(notify::Note { id: 0, app: app.clone(), aumid: id, title: app, body, at: util::now(), face: None, click: None, source: None, tray: None, asks: false });
         }
     }
     /// The screen that tells about what has just come; none if all of them do.
@@ -2944,7 +2991,7 @@ impl App {
             body: body.into(),
             at: util::now(),
             face: None,
-            link: None,
+            click: None,
             source: None,
             tray: None,
             asks: false,
@@ -3065,7 +3112,7 @@ impl App {
                 let id = self.st.app_of(util::process_path(tray::window_pid(hwnd)).unwrap_or_default());
                 if !self.st.cfg.alerts.muted.contains(&id) {
                     let app = self.st.app_name(&id);
-                    self.toast(notify::Note { id: 0, app, aumid: id, title, body, at: util::now(), face: None, link: None, source: None, tray: icon, asks: false });
+                    self.toast(notify::Note { id: 0, app, aumid: id, title, body, at: util::now(), face: None, click: None, source: None, tray: icon, asks: false });
                 }
             }
         }
@@ -3079,7 +3126,7 @@ impl App {
             for w in &p.windows {
                 let is = w.current(now);
                 let was = self.used_up.insert((p.id.clone(), w.label.clone(), w.length), is.used);
-                if let Some(t) = was.and_then(|was| usage::turn(was, is.used)).filter(|_| seat != Seat::Hidden) {
+                if let Some(t) = was.and_then(|was| usage::turn(was, is.used)).filter(|_| seat != Showing::Hidden) {
                     news.push((p.name.clone(), t, is));
                 }
             }
@@ -3099,23 +3146,59 @@ impl App {
             }
         }
     }
-    /// Agents have moved on. What matters most is told, unless the user is looking at T3 Code anyway.
-    fn agents(&mut self, now: Option<Vec<Agent>>) {
-        let was = std::mem::replace(&mut self.st.agents, now);
+    /// Asks for the agents of a program when it has written something, or forgets them when nobody wants to know.
+    fn look_at_agents(&mut self, by: Maker) {
+        /// How often to look without a sign. A session of GitHub Copilot may be new, and one of any program may have died without a word.
+        const AGAIN: Duration = Duration::from_secs(15);
+        let of = &mut self.agents[by as usize];
+        if self.st.cfg.alerts.of(by) == Agents::Off {
+            if of.looked.is_some() {
+                *of = Default::default();
+                self.agents(by, None);
+            }
+            return;
+        }
+        let at = match by {
+            Maker::T3 => vec![os::agents::root().and_then(|r| os::agents::stamp(&r))],
+            Maker::Copilot => os::copilot::stamp(&of.files),
+            Maker::OpenCode => vec![os::opencode::database().and_then(|f| os::opencode::stamp(&f))],
+        };
+        if at != of.at || of.looked.is_none_or(|t| by != Maker::T3 && t.elapsed() > AGAIN) {
+            (of.at, of.looked) = (at, Some(Instant::now()));
+            jobs::agents(&self.link, by);
+        }
+    }
+    /// Agents have moved on. What matters most is told, unless the user is looking at it anyway.
+    fn agents(&mut self, by: Maker, now: Option<Vec<Agent>>) {
+        let known = std::mem::replace(&mut self.agents[by as usize].known, now.is_some());
+        let now = now.unwrap_or_default();
+        let all = self.st.agents.get_or_insert_default();
+        let was: Vec<Agent> = all.extract_if(.., |a| a.by == by).collect();
+        all.extend(now.iter().cloned());
+        all.sort_by_key(|a| a.by as u8);
+        if was == now {
+            return;
+        }
         self.dirty |= topic::APPS | topic::PILL;
-        let (Some(was), Some(now)) = (was, &self.st.agents) else { return };
-        let mut news = smooth_core::agents::news(&was, now);
-        news.retain(|a| a.phase.wanted(self.st.cfg.alerts.agents));
+        // What was there at the first look is no news.
+        if !known {
+            return;
+        }
+        let mut news = smooth_core::agents::news(&was, &now);
+        news.retain(|a| a.phase.wanted(self.st.cfg.alerts.of(by)));
         let Some(a) = news.into_iter().max_by_key(|a| (a.phase.waits(), a.phase == Phase::Failed)).cloned() else { return };
-        let app = self.st.t3().map_or(String::new(), |a| a.id.clone());
-        let looking = !app.is_empty() && self.st.owner.get(&self.st.active) == Some(&app);
+        let app = self.st.program(&a).map_or(String::new(), |a| a.id.clone());
+        let looking = match a.within[..] {
+            [] => !app.is_empty() && self.st.owner.get(&self.st.active) == Some(&app),
+            _ => self.st.window(&a).is_some_and(|w| w.hwnd == self.st.active),
+        };
         if looking || self.quiet() {
             return;
         }
         let body = [views::bar::doing(a.phase), a.project.as_str()].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" · ");
         self.say(&a.title, &body);
         if let Some(t) = &mut self.st.toast {
-            (t.note.app, t.note.aumid, t.to) = ("T3 Code".into(), app, To::Thread(a.id));
+            (t.note.app, t.note.aumid, t.to) = (by.name().into(), app, To::Thread(a.id));
         }
     }
     // New versions.
@@ -3358,10 +3441,11 @@ impl App {
             self.apps_at = None;
             self.refresh_apps();
         }
-        if was.alerts.agents != now.alerts.agents {
+        if Maker::ALL.iter().any(|m| was.alerts.of(*m) != now.alerts.of(*m)) {
             self.after(Tick::Agents, 0);
         }
         if was.ai != now.ai {
+            self.watch_sources();
             self.after(Tick::Limits, 0);
         }
         if now.general.updates && !was.general.updates {
@@ -3396,6 +3480,15 @@ impl App {
         self.dirty = topic::ALL;
     }
 
+    fn watch_sources(&mut self) {
+        let files: Vec<&String> = self.st.cfg.ai.sources.iter().filter(|s| !s.starts_with("https://")).collect();
+        self.sources.retain(|w| files.contains(&&w.0));
+        for f in files {
+            if !self.sources.iter().any(|w| w.0 == *f) {
+                self.sources.push((f.clone(), jobs::watch_source(&self.link, f)));
+            }
+        }
+    }
     /// Take over what somebody else wrote into the settings file, and leave the file as it is. What was changed in the program
     /// and is not written yet comes first.
     fn reread(&mut self) {
