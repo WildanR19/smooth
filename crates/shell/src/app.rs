@@ -1600,6 +1600,8 @@ impl App {
                 self.look_at_keyboard();
                 if self.game {
                     self.after(Tick::Windows, 40);
+                } else if self.screens.iter().any(|s| self.st.hide_on(s.m.id) == Hide::Maximised) {
+                    self.after(Tick::Look, 60);
                 }
             }
             Msg::Windows(wins::Change::Moved) => self.after(Tick::Look, 60),
@@ -2161,7 +2163,7 @@ impl App {
         let c = &self.st.cfg;
         // Nothing else tells that a window was maximised by its button. A hidden bar at the top has to know it too, to
         // leave the window in front its buttons.
-        let follow = |h: Hide| h == Hide::Covered || h == Hide::Always && c.bar.edge == Edge::Top;
+        let follow = |h: Hide| h == Hide::Covered || h == Hide::Maximised || h == Hide::Always && c.bar.edge == Edge::Top;
         wins::FOLLOW.store(c.bar.backing == Backing::Filled || self.screens.iter().any(|s| follow(self.st.hide_on(s.m.id))), Relaxed);
         let on = c.bar.reserve_space && c.general.replace_taskbar && !self.run.trial && !self.xbox;
         for s in &mut self.screens {
@@ -2339,12 +2341,14 @@ impl App {
         let foreground = wins::foreground();
         // Start takes focus from the game. Keep checking the window it will return to.
         let front = if self.game && self.panel().is_some() && self.before != 0 && self.screens.iter().any(|s| s.input == foreground) { self.before } else { foreground };
+        let active_maximised = wins::maximised_monitor(front);
         let mut covered: Vec<isize> = vec![];
         let behind = wins::behind_desktop();
         self.reached.clear();
         for s in &self.screens {
+            let hide = self.st.hide_on(s.m.id);
             let reaches = |w: &wins::Win| wins::reaches(w.hwnd, s.m.id, s.area(&self.st));
-            if self.st.hide_on(s.m.id) == Hide::Covered && in_sight(&self.st.wins, &behind).any(reaches) {
+            if hide == Hide::Covered && in_sight(&self.st.wins, &behind).any(reaches) || hide == Hide::Maximised && active_maximised == Some(s.m.id) {
                 self.reached.push(s.m.id);
             }
             // What is in front on that screen decides, not only what has the keyboard.

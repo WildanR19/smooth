@@ -910,3 +910,4 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Auto
+The bar leaves while the active window is maximised. Touch the screen edge to bring it back. = La barra se oculta mientras la ventana activa está maximizada. Toca el borde de la pantalla para que vuelva.

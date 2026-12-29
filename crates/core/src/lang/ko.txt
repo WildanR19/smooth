@@ -905,3 +905,4 @@ km/h = km/h
 10 s = 10초
 20 s = 20초
 Auto = 자동
+The bar leaves while the active window is maximised. Touch the screen edge to bring it back. = 활성 창이 최대화되어 있는 동안 바를 숨깁니다. 화면 가장자리를 건드리면 다시 나타납니다.

@@ -905,3 +905,4 @@ km/h = km/h
 10 s = 10 mp
 20 s = 20 mp
 Auto = Auto
+The bar leaves while the active window is maximised. Touch the screen edge to bring it back. = A sáv elrejtőzik, amíg az aktív ablak maximalizált. Érintsd meg a képernyő szélét, hogy visszajöjjön.

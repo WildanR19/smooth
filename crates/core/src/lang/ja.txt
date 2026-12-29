@@ -906,3 +906,4 @@ km/h = km/h
 10 s = 10 秒
 20 s = 20 秒
 Auto = 自動
+The bar leaves while the active window is maximised. Touch the screen edge to bring it back. = アクティブなウィンドウが最大化されている間はバーを隠します。画面の端に触れると再表示されます。

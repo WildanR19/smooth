@@ -904,3 +904,4 @@ km/h = км/ч
 10 s = 10 с
 20 s = 20 с
 Auto = Авто
+The bar leaves while the active window is maximised. Touch the screen edge to bring it back. = Панель скрывается, пока активное окно развёрнуто. Коснитесь края экрана, чтобы вернуть её.

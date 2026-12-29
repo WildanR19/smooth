@@ -572,6 +572,30 @@ pub fn behind_desktop() -> Vec<isize> {
     std::iter::successors(desktop, below).skip(1).take(1000).map(id).collect()
 }
 
+/// The monitor of a visible, maximised window of another program, if `h` is one.
+pub fn maximised_monitor(h: isize) -> Option<isize> {
+    unsafe {
+        if h == 0 {
+            return None;
+        }
+        let w = hwnd(h);
+        if !IsWindowVisible(w).as_bool() || IsIconic(w).as_bool() {
+            return None;
+        }
+        let mut pid = 0;
+        GetWindowThreadProcessId(w, Some(&mut pid));
+        if pid == 0 || pid == GetCurrentProcessId() {
+            return None;
+        }
+        let style = WINDOW_STYLE(GetWindowLongW(w, GWL_STYLE) as u32);
+        if !(IsZoomed(w).as_bool() || style.contains(WS_MAXIMIZE)) {
+            return None;
+        }
+        let m = MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST);
+        (!m.is_invalid()).then_some(m.0 as isize)
+    }
+}
+
 /// The monitor a window covers completely, taskbar area included.
 pub fn fullscreen(h: isize) -> Option<isize> {
     unsafe {

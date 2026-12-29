@@ -906,3 +906,4 @@ km/h = km/h
 10 s = 10 秒
 20 s = 20 秒
 Auto = 自动
+The bar leaves while the active window is maximised. Touch the screen edge to bring it back. = 当前活动窗口最大化时任务栏会隐藏。触碰屏幕边缘即可重新显示。

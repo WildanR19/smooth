@@ -608,13 +608,14 @@ fn has_bar(l: &mut List, key: &str) -> bool {
     on
 }
 fn hiding(l: &mut List, now: Hide, set: impl Fn(Hide) -> Change) {
-    let items = [(tr("Never"), Hide::Never), (tr("When in the way"), Hide::Covered), (tr("Always"), Hide::Always)];
+    let items = [(tr("Never"), Hide::Never), (tr("When in the way"), Hide::Covered), (tr("When maximised"), Hide::Maximised), (tr("Always"), Hide::Always)];
     l.pick(tr("Hide by itself"), tr("Touch the screen edge to bring it back"), &items.map(|(name, h)| (name, now == h, set(h))));
 }
 fn hiding_note(l: &mut List, now: Hide) {
     match now {
         Hide::Never => {}
         Hide::Covered => l.note(tr("The bar leaves while a window reaches it. The pill still comes out for notifications, codes and the volume.")),
+        Hide::Maximised => l.note(tr("The bar leaves while the active window is maximised. Touch the screen edge to bring it back.")),
         Hide::Always => l.note(tr("The pill still comes out for notifications, codes and the volume.")),
     }
 }

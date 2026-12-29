@@ -908,3 +908,4 @@ km/h = km/h
 10 s = 10 giây
 20 s = 20 giây
 Auto = Tự động
+The bar leaves while the active window is maximised. Touch the screen edge to bring it back. = Thanh ẩn đi khi cửa sổ đang hoạt động được phóng to. Chạm vào mép màn hình để hiện lại.

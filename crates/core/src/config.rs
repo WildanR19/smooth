@@ -57,7 +57,7 @@ choice!(
 );
 choice!(
     /// When the bar leaves by itself.
-    Hide { Never, Covered, Always }
+    Hide { Never, Covered, Maximised, Always }
 );
 choice!(
     /// Which screens tell about something new: all with a bar, the main one, or the one that is worked on.
@@ -1748,5 +1748,11 @@ mod tests {
             assert_eq!(["0", "35.4", "-3", "1000.0", "nan", "\"dark\""].map(of), [0.0, 35.0, 0.0, 100.0, 100.0, 100.0]);
         }
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+    }
+    #[test]
+    fn hide_keeps_the_maximised_choice() {
+        let c = Config::parse("[bar]\nhide = \"maximised\"\n");
+        assert_eq!(c.bar.hide, Hide::Maximised);
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()).bar.hide, Hide::Maximised);
     }
 }
